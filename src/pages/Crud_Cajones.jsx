@@ -1,33 +1,46 @@
 import React, { useState, useEffect } from "react";
-import { Link } from "react-router-dom";
 import useAxiosPrivate from '../hooks/useAxiosPrivate.js'; 
-import { Modal, Button, Form, Table } from "react-bootstrap";
+import { Modal, Button, Form } from "react-bootstrap";
 import Swal from "sweetalert2";
 
 const initialFormData = {
     numero_cajon: "",
-    estado: "Disponible" 
+    estado: "Disponible",
+    zona: "", // 🟢 Lo dejamos vacío para obligar a seleccionar una zona de la BD
+    id_usuario: "" 
 };
 
 function Crud_Cajones() {
     const [cajones, setCajones] = useState([]);
+    const [profesores, setProfesores] = useState([]);
+    const [zonasOptions, setZonasOptions] = useState([]); // 🟢 Estado para las zonas de la BD
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
     const axiosPrivate = useAxiosPrivate();
 
-    // --- Cargar todos los cajones ---
-    const fetchCajones = async (controller) => {
+    // --- Cargar todos los cajones y profesores ---
+    const fetchData = async (controller) => {
         setLoading(true);
         try {
-            const response = await axiosPrivate.get('/api/cajones', {
-                signal: controller.signal
-            });
-            setCajones(response.data);
+            const [cajonesRes, usuariosRes] = await Promise.all([
+                axiosPrivate.get('/api/cajones', { signal: controller.signal }),
+                axiosPrivate.get('/usuarios', { signal: controller.signal })
+            ]);
+            
+            setCajones(cajonesRes.data);
+            
+            // 🟢 Extraer zonas únicas de los cajones de la BD automáticamente
+            const uniqueZonas = [...new Set(cajonesRes.data.map(c => c.zona))].filter(Boolean);
+            setZonasOptions(uniqueZonas);
+            
+            const listaProfesores = usuariosRes.data.filter(u => u.tipo_usuario === 'Profesor');
+            setProfesores(listaProfesores);
+            
             setError(null);
         } catch (err) {
             if (err.name === 'CanceledError') return;
-            console.error("Error al obtener cajones:", err);
-            setError("Error al cargar los cajones.");
+            console.error("Error al obtener datos:", err);
+            setError("Error al cargar los datos.");
         } finally {
             setLoading(false);
         }
@@ -35,7 +48,7 @@ function Crud_Cajones() {
 
     useEffect(() => {
         const controller = new AbortController();
-        fetchCajones(controller);
+        fetchData(controller);
         return () => controller.abort();
     }, [axiosPrivate]);
 
@@ -48,7 +61,9 @@ function Crud_Cajones() {
         if (cajon) {
             setFormData({
                 numero_cajon: cajon.numero_cajon || "",
-                estado: cajon.estado || "Disponible"
+                estado: cajon.estado || "Disponible",
+                zona: cajon.zona || "",
+                id_usuario: cajon.id_usuario || ""
             });
         } else {
             setFormData(initialFormData);
@@ -57,21 +72,29 @@ function Crud_Cajones() {
     };
 
     const handleFormChange = (e) => {
-        setFormData({ ...formData, [e.target.name]: e.target.value });
+        const { name, value } = e.target;
+        // 🟢 Ya no borramos el id_usuario al cambiar de zona
+        setFormData({ ...formData, [name]: value });
     };
 
     const handleSubmit = async (e) => {
         e.preventDefault();
+        
+        const payload = {
+            ...formData,
+            id_usuario: formData.id_usuario === "" ? null : formData.id_usuario
+        };
+
         try {
             if (currentCajon) {
-                await axiosPrivate.put(`/api/cajones/${currentCajon.id}`, formData);
+                await axiosPrivate.put(`/api/cajones/${currentCajon.id}`, payload);
                 Swal.fire("¡Éxito!", "Cajón actualizado correctamente.", "success");
             } else {
-                await axiosPrivate.post('/api/cajones', formData); 
+                await axiosPrivate.post('/api/cajones', payload); 
                 Swal.fire("¡Éxito!", "Cajón registrado correctamente.", "success");
             }
             setShowModal(false);
-            fetchCajones(new AbortController()); 
+            fetchData(new AbortController()); 
         } catch (err) {
             Swal.fire("Error", `Hubo un error al guardar el cajón: ${err.response?.data?.message || err.message}`, "error");
         }
@@ -89,7 +112,7 @@ function Crud_Cajones() {
             await axiosPrivate.delete(`/api/cajones/${currentCajon.id}`);
             Swal.fire("¡Eliminado!", "El cajón ha sido eliminado.", "success");
             setShowDeleteModal(false);
-            fetchCajones(new AbortController()); 
+            fetchData(new AbortController()); 
         } catch (err) {
             Swal.fire("Error", `Hubo un error al eliminar el cajón.`, "error");
         }
@@ -111,11 +134,13 @@ function Crud_Cajones() {
             {error && <div className="alert alert-danger" role="alert">{error}</div>}
 
             <div className="table-responsive">
-                <table className="table table-striped table-hover shadow-sm">
+                <table className="table table-striped table-hover shadow-sm text-nowrap">
                     <thead className="table-dark">
                         <tr>
                             <th className="text-center" scope="col">ID</th>
                             <th className="text-center" scope="col">Número de Cajón</th>
+                            <th className="text-center" scope="col">Zona</th>
+                            <th className="text-center" scope="col">Asignado a</th>
                             <th className="text-center" scope="col">Estado</th>
                             <th className="text-center" scope="col">Acciones</th>
                         </tr>
@@ -125,6 +150,10 @@ function Crud_Cajones() {
                             <tr key={cajon.id}>
                                 <th className="text-center">{cajon.id}</th>
                                 <td className="text-center">{cajon.numero_cajon}</td>
+                                <td className="text-center">{cajon.zona}</td>
+                                <td className="text-center text-muted">
+                                    {cajon.correo_profesor ? cajon.correo_profesor : "N/A"}
+                                </td>
                                 <td className="text-center">
                                     <span className={`badge ${
                                         cajon.estado === 'Disponible' ? 'bg-success' : 
@@ -153,18 +182,59 @@ function Crud_Cajones() {
                 </Modal.Header>
                 <Form onSubmit={handleSubmit}>
                     <Modal.Body>
+                        <div className="row">
+                            <div className="col-md-6">
+                                <Form.Group className="mb-3">
+                                    <Form.Label>Número de Cajón</Form.Label>
+                                    <Form.Control type="text" name="numero_cajon" value={formData.numero_cajon} onChange={handleFormChange} required placeholder="Ej. A-01" />
+                                </Form.Group>
+                            </div>
+                            <div className="col-md-6">
+                                <Form.Group className="mb-3">
+                                    <Form.Label>Estado</Form.Label>
+                                    <Form.Select name="estado" value={formData.estado} onChange={handleFormChange}>
+                                        <option value="Disponible">Disponible</option>
+                                        <option value="Ocupado">Ocupado</option>
+                                        <option value="Mantenimiento">Mantenimiento</option>
+                                    </Form.Select>
+                                </Form.Group>
+                            </div>
+                        </div>
+
                         <Form.Group className="mb-3">
-                            <Form.Label>Número de Cajón</Form.Label>
-                            <Form.Control type="text" name="numero_cajon" value={formData.numero_cajon} onChange={handleFormChange} required placeholder="Ej. A-01" />
-                        </Form.Group>
-                        <Form.Group className="mb-3">
-                            <Form.Label>Estado</Form.Label>
-                            <Form.Select name="estado" value={formData.estado} onChange={handleFormChange}>
-                                <option value="Disponible">Disponible</option>
-                                <option value="Ocupado">Ocupado</option>
-                                <option value="Mantenimiento">Mantenimiento</option>
+                            <Form.Label>Zona</Form.Label>
+                            {/* 🟢 Las zonas ahora se cargan dinámicamente de la base de datos */}
+                            <Form.Select name="zona" value={formData.zona} onChange={handleFormChange} required>
+                                <option value="">-- Seleccione una Zona --</option>
+                                {zonasOptions.map((z, index) => (
+                                    <option key={index} value={z}>{z}</option>
+                                ))}
                             </Form.Select>
                         </Form.Group>
+
+                        {/* 🟢 El selector de usuario ahora se muestra SIEMPRE, sin importar la zona */}
+                        <Form.Group className="mb-3">
+                            <Form.Label>Asignar a (Opcional)</Form.Label>
+                            <Form.Select 
+                                name="id_usuario" 
+                                value={formData.id_usuario} 
+                                onChange={handleFormChange}
+                                // Ya no es requerido, porque no todos los cajones tendrán dueño
+                            >
+                                <option value="">-- Sin Asignar --</option>
+                                {profesores.map(profe => (
+                                    <option key={profe.id} value={profe.id}>
+                                        {profe.nombre} ({profe.correo})
+                                    </option>
+                                ))}
+                            </Form.Select>
+                            {profesores.length === 0 && (
+                                <Form.Text className="text-danger">
+                                    No hay profesores registrados en el sistema.
+                                </Form.Text>
+                            )}
+                        </Form.Group>
+                        
                     </Modal.Body>
                     <Modal.Footer>
                         <Button variant="secondary" onClick={() => setShowModal(false)}>Cancelar</Button>
