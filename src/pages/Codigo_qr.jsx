@@ -32,8 +32,36 @@ export default function Codigo_qr() {
         cajon: searchParams.get('cajon') || ''
     };
 
+    // ⏰ Horario de la cita (hora de Querétaro, UTC-6) para habilitar el botón de entrada
+    const [ahora, setAhora] = useState(() => new Date());
+    useEffect(() => {
+        const intervalo = setInterval(() => setAhora(new Date()), 15000); // revisa cada 15 s
+        return () => clearInterval(intervalo);
+    }, []);
+
+    const [horaInicioTxt = '', horaFinTxt = ''] = citaData.horario.split(' - ').map(h => h.trim().slice(0, 5));
+    const inicioCita = citaData.fecha && horaInicioTxt
+        ? new Date(`${citaData.fecha.slice(0, 10)}T${horaInicioTxt}:00-06:00`) : null;
+    const finCita = (citaData.fecha_fin || citaData.fecha) && horaFinTxt
+        ? new Date(`${(citaData.fecha_fin || citaData.fecha).slice(0, 10)}T${horaFinTxt}:00-06:00`) : null;
+
+    // Solo se puede registrar entrada si la cita es válida (o estaba "no iniciada" y ya llegó la hora)
+    // y la hora actual está dentro del horario de la cita
+    const citaVigente = (status === 'valido' || reason === 'no_iniciada')
+        && inicioCita && finCita
+        && ahora >= inicioCita && ahora <= finCita;
+
     // 🟢 Función para registrar la ENTRADA
     const handleEntrada = async (idInvitado, numeroCajon) => {
+        if (!citaVigente) {
+            Swal.fire({
+                icon: 'info',
+                title: 'Aún no es la hora',
+                text: `La entrada se habilita a las ${horaInicioTxt} del ${citaData.fecha}.`,
+                confirmButtonColor: '#0d6efd'
+            });
+            return;
+        }
         if (!idInvitado) {
             Swal.fire({
                 icon: 'error',
@@ -78,7 +106,7 @@ export default function Codigo_qr() {
             Swal.fire({
                 icon: 'error',
                 title: 'Error',
-                text: 'Hubo un problema al registrar la entrada del invitado.',
+                text: error.response?.data?.message || 'Hubo un problema al registrar la entrada del invitado.',
                 confirmButtonColor: '#0d6efd'
             });
         }
@@ -236,13 +264,27 @@ export default function Codigo_qr() {
 
                                                 {/* BOTONES DE ACCIÓN PARA EL GUARDIA */}
                                                 <div className="mt-3">
+                                                    {/* Botón de entrada: gris y deshabilitado hasta la hora de la cita */}
                                                     {(!inv.estado_visita || inv.estado_visita === 'Pendiente') && (
-                                                        <button 
-                                                            className="btn btn-sm btn-success w-100 fw-bold shadow-sm" 
-                                                            onClick={() => handleEntrada(inv.id, inv.numero_cajon)}
-                                                        >
-                                                            <i className="bi bi-box-arrow-in-right me-2"></i>Registrar Entrada
-                                                        </button>
+                                                        <>
+                                                            <button
+                                                                className={`btn btn-sm w-100 fw-bold shadow-sm ${citaVigente ? 'btn-success' : 'btn-secondary'}`}
+                                                                onClick={() => handleEntrada(inv.id, inv.numero_cajon)}
+                                                                disabled={!citaVigente}
+                                                                style={!citaVigente ? { cursor: 'not-allowed', opacity: 0.65 } : {}}
+                                                            >
+                                                                <i className={`bi ${citaVigente ? 'bi-box-arrow-in-right' : 'bi-lock-fill'} me-2`}></i>
+                                                                Registrar Entrada
+                                                            </button>
+                                                            {!citaVigente && (
+                                                                <small className="d-block text-center text-muted mt-1">
+                                                                    <i className="bi bi-clock-history me-1"></i>
+                                                                    {inicioCita && ahora < inicioCita
+                                                                        ? `Disponible a partir de las ${horaInicioTxt} del ${citaData.fecha}`
+                                                                        : 'No se puede registrar la entrada para esta cita'}
+                                                                </small>
+                                                            )}
+                                                        </>
                                                     )}
                                                     
                                                     {inv.estado_visita === 'Dentro' && (
